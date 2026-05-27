@@ -72,7 +72,9 @@ describe('cli session handlers', () => {
         const session = store.sessions.getOrCreateSession('tool-output-delta-session', {}, null, 'default')
         const socket = new FakeSocket()
         const sse = new SSEManager(0, new VisibilityTracker())
-        const sseEvents: SyncEvent[] = []
+        const allSubscriberEvents: SyncEvent[] = []
+        const sessionSubscriberEvents: SyncEvent[] = []
+        const otherSessionEvents: SyncEvent[] = []
 
         sse.subscribe({
             id: 'web-all',
@@ -80,7 +82,27 @@ describe('cli session handlers', () => {
             all: true,
             visibility: 'visible',
             send: (event) => {
-                sseEvents.push(event)
+                allSubscriberEvents.push(event)
+            },
+            sendHeartbeat: () => {}
+        })
+        sse.subscribe({
+            id: 'web-session',
+            namespace: 'default',
+            sessionId: session.id,
+            visibility: 'visible',
+            send: (event) => {
+                sessionSubscriberEvents.push(event)
+            },
+            sendHeartbeat: () => {}
+        })
+        sse.subscribe({
+            id: 'web-other-session',
+            namespace: 'default',
+            sessionId: 'other-session',
+            visibility: 'visible',
+            send: (event) => {
+                otherSessionEvents.push(event)
             },
             sendHeartbeat: () => {}
         })
@@ -116,8 +138,10 @@ describe('cli session handlers', () => {
         const persisted = store.messages.getMessages(session.id)
         expect(persisted).toHaveLength(1)
         expect(persisted[0].content).toEqual(content)
+        expect((persisted[0].content as typeof content).content.data.callId).toBe('cmd-1')
+        expect((persisted[0].content as typeof content).content.data.delta).toBe('TOOL-DELTA-LINE-001\n')
 
-        expect(sseEvents).toContainEqual(expect.objectContaining({
+        const expectedSseEvent = expect.objectContaining({
             type: 'message-received',
             namespace: 'default',
             sessionId: session.id,
@@ -126,7 +150,10 @@ describe('cli session handlers', () => {
                 seq: persisted[0].seq,
                 content
             })
-        }))
+        })
+        expect(allSubscriberEvents).toContainEqual(expectedSseEvent)
+        expect(sessionSubscriberEvents).toContainEqual(expectedSseEvent)
+        expect(otherSessionEvents).toHaveLength(0)
 
         expect(socket.roomEvents).toContainEqual(expect.objectContaining({
             room: `session:${session.id}`,
