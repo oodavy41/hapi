@@ -2067,7 +2067,7 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                     allowAnonymousTerminalEvent,
                     eventThreadId,
                     currentThreadId: this.currentThreadId,
-                    allowMatchingThreadIdTerminalEvent: msg.terminal_source === 'thread_status'
+                    allowMatchingThreadIdTerminalEvent: true
                 })) {
                     logger.debug(
                         `[Codex] Ignoring terminal event ${msgType} without matching turn context; ` +
@@ -2171,18 +2171,26 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                 wakeLoop();
             }
 
-            if (isTerminalEvent && !turnInFlight && !suppressReadyForThisTerminalEvent) {
-                scheduleReadyAfterTurn?.();
-            } else if (readyAfterTurnTimer && msgType !== 'task_started' && !suppressReadyForThisTerminalEvent) {
-                scheduleReadyAfterTurn?.();
-            }
-
             if (msgType === 'task_complete') {
                 sameThreadRetryAttempt = 0;
                 sameThreadCompactAttempt = 0;
                 recoveryInFlight = false;
                 clearCompactRecovery(compactRecovery);
                 activeMessage = null;
+            }
+
+            if (isTerminalEvent && !turnInFlight && !suppressReadyForThisTerminalEvent) {
+                const emittedReady = emitReadyIfIdle({
+                    pending: pending ?? (recoveryInFlight ? activeMessage : null),
+                    queueSize: () => session.queue.size(),
+                    shouldExit: this.shouldExit,
+                    sendReady
+                });
+                if (!emittedReady) {
+                    scheduleReadyAfterTurn?.();
+                }
+            } else if (readyAfterTurnTimer && msgType !== 'task_started' && !suppressReadyForThisTerminalEvent) {
+                scheduleReadyAfterTurn?.();
             }
 
             if (msgType === 'agent_reasoning_section_break') {

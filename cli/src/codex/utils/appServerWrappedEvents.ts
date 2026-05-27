@@ -48,10 +48,6 @@ export function buildWrappedTerminalEvent(msg: WrappedRecord, inheritedScope: Wr
 
     const scope = { ...inheritedScope, ...scopeFrom(msg) };
     const turnId = asString(msg.turn_id ?? msg.turnId ?? scope.turn_id);
-    if ((type === 'task_complete' || type === 'turn_aborted' || type === 'task_failed') && !turnId) {
-        return null;
-    }
-
     const threadId = asString(msg.thread_id ?? msg.threadId ?? scope.thread_id);
     const errorRecord = asRecord(msg.error);
     const error = asString(msg.error ?? msg.message ?? errorRecord?.message);

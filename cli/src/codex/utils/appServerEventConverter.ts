@@ -467,11 +467,6 @@ export class AppServerEventConverter {
             msgType === 'task_failed'
         ) {
             const turnId = asString(msg.turn_id ?? msg.turnId ?? msgScope.turn_id);
-            if ((msgType === 'task_complete' || msgType === 'turn_aborted' || msgType === 'task_failed') && !turnId) {
-                logger.debug('[AppServerEventConverter] Ignoring wrapped terminal event without turn_id', { msgType });
-                return [];
-            }
-
             const event: ConvertedEvent = { ...msgScope, type: msgType };
             if (turnId) {
                 event.turn_id = turnId;
