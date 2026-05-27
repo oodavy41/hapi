@@ -1,6 +1,45 @@
-import { describe, expect, it } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DecryptedMessage } from '@/types/api'
-import { computeCanCancel, computeEditPendingSchedule, formatScheduledTime, getQueuedMessageEditText, getQueuedMessagePreview, sortQueuedMessages } from './QueuedMessagesBar'
+import { I18nProvider } from '@/lib/i18n-context'
+import { ToastProvider } from '@/lib/toast-context'
+import { clearMessageWindow, ingestIncomingMessages, removeOptimisticMessage, setAtBottom } from '@/lib/message-window-store'
+import { QueuedMessagesBar, computeCanCancel, computeEditPendingSchedule, formatScheduledTime, getQueuedMessageEditText, getQueuedMessagePreview, sortQueuedMessages } from './QueuedMessagesBar'
+
+vi.mock('@assistant-ui/react', () => ({
+    useAssistantApi: () => ({
+        composer: () => ({
+            setText: vi.fn()
+        })
+    })
+}))
+
+function makeQueuedMessage({
+    id,
+    localId,
+    text,
+    createdAt = Date.now()
+}: {
+    id: string
+    localId: string
+    text: string
+    createdAt?: number
+}): DecryptedMessage {
+    return {
+        id,
+        seq: null,
+        localId,
+        content: {
+            role: 'user',
+            content: { type: 'text', text }
+        },
+        originalText: text,
+        createdAt,
+        invokedAt: null,
+        status: 'queued',
+    } as DecryptedMessage
+}
 
 /**
  * Unit tests for computeCanCancel — the race guard that prevents sending
@@ -54,6 +93,86 @@ describe('computeCanCancel', () => {
             const serverId = 'server-uuid-456'
             // The normal case: user can click ✕ or ✎
             expect(computeCanCancel({ id: serverId, localId, isPending: false })).toBe(true)
+        })
+    })
+})
+
+
+describe('QueuedMessagesBar rendering', () => {
+    const SESSION = 'queued-messages-bar-render-test'
+
+    afterEach(() => {
+        cleanup()
+        clearMessageWindow(SESSION)
+    })
+
+    function renderBar() {
+        const queryClient = new QueryClient({
+            defaultOptions: {
+                queries: { retry: false },
+                mutations: { retry: false }
+            }
+        })
+
+        return render(
+            <QueryClientProvider client={queryClient}>
+                <I18nProvider>
+                    <ToastProvider>
+                        <QueuedMessagesBar sessionId={SESSION} api={null} />
+                    </ToastProvider>
+                </I18nProvider>
+            </QueryClientProvider>
+        )
+    }
+
+    it('clears the visible queued bar when a message-cancelled event removes a server-echoed row', async () => {
+        const queuedMessage = makeQueuedMessage({
+            id: 'server-row-1',
+            localId: 'local-row-1',
+            text: 'queued follow-up'
+        })
+
+        act(() => {
+            ingestIncomingMessages(SESSION, [queuedMessage])
+        })
+
+        renderBar()
+
+        expect(await screen.findByRole('status', { name: /1 queued message pending invocation/ })).toBeInTheDocument()
+        expect(screen.getByText('queued follow-up')).toBeInTheDocument()
+
+        act(() => {
+            // Mirrors useSSE handling of `message-cancelled`: remove by server messageId.
+            removeOptimisticMessage(SESSION, 'server-row-1')
+        })
+
+        await waitFor(() => {
+            expect(screen.queryByRole('status', { name: /queued message pending invocation/ })).not.toBeInTheDocument()
+        })
+    })
+
+    it('clears the pending queued bar when cancellation targets a message parked off-bottom', async () => {
+        const queuedMessage = makeQueuedMessage({
+            id: 'server-row-pending',
+            localId: 'local-row-pending',
+            text: 'queued while scrolled away'
+        })
+
+        act(() => {
+            setAtBottom(SESSION, false)
+            ingestIncomingMessages(SESSION, [queuedMessage])
+        })
+
+        renderBar()
+
+        expect(await screen.findByText('queued while scrolled away')).toBeInTheDocument()
+
+        act(() => {
+            removeOptimisticMessage(SESSION, 'server-row-pending')
+        })
+
+        await waitFor(() => {
+            expect(screen.queryByText('queued while scrolled away')).not.toBeInTheDocument()
         })
     })
 })
