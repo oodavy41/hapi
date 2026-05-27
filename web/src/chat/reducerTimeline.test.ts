@@ -36,6 +36,17 @@ function makeAgentMessage(text: string, overrides?: Partial<TracedMessage>): Tra
     } as TracedMessage
 }
 
+function makeAgentContentMessage(id: string, content: TracedMessage['content'], createdAt: number): TracedMessage {
+    return {
+        id,
+        localId: null,
+        createdAt,
+        role: 'agent',
+        content,
+        isSidechain: false
+    } as TracedMessage
+}
+
 describe('reduceTimeline', () => {
     it('renders user text as user-text block', () => {
         const text = 'Hello, this is a normal message'
@@ -142,6 +153,43 @@ describe('reduceTimeline', () => {
 
         const textBlocks = blocks.filter(b => b.kind === 'agent-text')
         expect(textBlocks).toHaveLength(1)
+    })
+
+    it('appends Codex message deltas and lets final text replace the stream without duplication', () => {
+        const { blocks } = reduceTimeline([
+            makeAgentContentMessage('delta-1', [{ type: 'text', text: 'Hel', streamId: 'msg-stream-1', append: true, uuid: 'delta-1', parentUUID: null } as any], 1),
+            makeAgentContentMessage('delta-2', [{ type: 'text', text: 'lo ', streamId: 'msg-stream-1', append: true, uuid: 'delta-2', parentUUID: null } as any], 2),
+            makeAgentContentMessage('final', [{ type: 'text', text: 'Hello world', streamId: 'msg-stream-1', uuid: 'final', parentUUID: null } as any], 3),
+        ], makeContext())
+
+        const textBlocks = blocks.filter(b => b.kind === 'agent-text')
+        expect(textBlocks).toHaveLength(1)
+        expect((textBlocks[0] as any).text).toBe('Hello world')
+    })
+
+    it('appends Codex reasoning deltas and lets final reasoning replace the stream without duplication', () => {
+        const { blocks } = reduceTimeline([
+            makeAgentContentMessage('reasoning-delta-1', [{ type: 'reasoning', text: 'Think', streamId: 'reasoning-stream-1', append: true, uuid: 'r1', parentUUID: null } as any], 1),
+            makeAgentContentMessage('reasoning-delta-2', [{ type: 'reasoning', text: 'ing', streamId: 'reasoning-stream-1', append: true, uuid: 'r2', parentUUID: null } as any], 2),
+            makeAgentContentMessage('reasoning-final', [{ type: 'reasoning', text: 'Thinking done', streamId: 'reasoning-stream-1', uuid: 'r3', parentUUID: null } as any], 3),
+        ], makeContext())
+
+        const reasoningBlocks = blocks.filter(b => b.kind === 'agent-reasoning')
+        expect(reasoningBlocks).toHaveLength(1)
+        expect((reasoningBlocks[0] as any).text).toBe('Thinking done')
+    })
+
+    it('appends Codex tool output deltas until final output replaces the stream', () => {
+        const { blocks } = reduceTimeline([
+            makeAgentContentMessage('tool-call', [{ type: 'tool-call', id: 'call-1', name: 'CodexBash', input: { command: 'echo hi' }, description: null, uuid: 'tc1', parentUUID: null }], 1),
+            makeAgentContentMessage('output-delta-1', [{ type: 'tool-result', tool_use_id: 'call-1', content: 'par', append: true, is_error: false, uuid: 'tr1', parentUUID: null } as any], 2),
+            makeAgentContentMessage('output-delta-2', [{ type: 'tool-result', tool_use_id: 'call-1', content: 'tial', append: true, is_error: false, uuid: 'tr2', parentUUID: null } as any], 3),
+            makeAgentContentMessage('output-final', [{ type: 'tool-result', tool_use_id: 'call-1', content: 'partial final', is_error: false, uuid: 'tr3', parentUUID: null }], 4),
+        ], makeContext())
+
+        const toolBlocks = blocks.filter(b => b.kind === 'tool-call')
+        expect(toolBlocks).toHaveLength(1)
+        expect((toolBlocks[0] as any).tool.result).toBe('partial final')
     })
 
     it('extracts task-notification summary as event from sidechain block', () => {

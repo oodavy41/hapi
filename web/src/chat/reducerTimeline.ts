@@ -273,6 +273,7 @@ export function reduceTimeline(
     const agentRunCardByAgentId = new Map<string, string>()
     const agentRunTraceMessagesByCardId = new Map<string, TracedMessage[]>()
     const pendingAgentRunCardByFingerprint = new Map<string, string>()
+    const textBlocksByStreamId = new Map<string, AgentTextBlock>()
     const reasoningBlocksByStreamId = new Map<string, AgentReasoningBlock>()
     let hasReadyEvent = false
 
@@ -688,6 +689,19 @@ export function reduceTimeline(
             for (let idx = 0; idx < msg.content.length; idx += 1) {
                 const c = msg.content[idx]
                 if (c.type === 'text') {
+                    const streamId = asString(c.streamId)
+                    if (streamId) {
+                        const existing = textBlocksByStreamId.get(streamId)
+                        if (existing) {
+                            existing.text = c.append ? `${existing.text}${c.text}` : c.text
+                            existing.usage = msg.usage
+                            existing.model = msg.model
+                            existing.meta = msg.meta
+                            existing.invokedAt = msg.invokedAt
+                            continue
+                        }
+                    }
+
                     // Skip "No response requested." — Claude's sentinel auto-response
                     // to system-injected messages (task notifications, system reminders).
                     //
@@ -724,7 +738,7 @@ export function reduceTimeline(
                         }))
                         continue
                     }
-                    blocks.push({
+                    const block: AgentTextBlock = {
                         kind: 'agent-text',
                         id: `${msg.id}:${idx}`,
                         localId: msg.localId,
@@ -734,7 +748,11 @@ export function reduceTimeline(
                         model: msg.model,
                         text: c.text,
                         meta: msg.meta
-                    })
+                    }
+                    blocks.push(block)
+                    if (streamId) {
+                        textBlocksByStreamId.set(streamId, block)
+                    }
                     continue
                 }
 
@@ -758,7 +776,7 @@ export function reduceTimeline(
                     if (streamId) {
                         const existing = reasoningBlocksByStreamId.get(streamId)
                         if (existing) {
-                            existing.text = c.text
+                            existing.text = c.append ? `${existing.text}${c.text}` : c.text
                             existing.usage = msg.usage
                             existing.model = msg.model
                             existing.meta = msg.meta
@@ -917,9 +935,11 @@ export function reduceTimeline(
 
                     block.tool = {
                         ...block.tool,
-                        result: c.content,
-                        completedAt: msg.createdAt,
-                        state: c.is_error ? 'error' : 'completed'
+                        result: c.append && typeof block.tool.result === 'string' && typeof c.content === 'string'
+                            ? `${block.tool.result}${c.content}`
+                            : c.content,
+                        completedAt: c.append && !c.is_error ? block.tool.completedAt : msg.createdAt,
+                        state: c.append && !c.is_error ? 'running' : (c.is_error ? 'error' : 'completed')
                     }
                     continue
                 }

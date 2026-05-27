@@ -53,6 +53,7 @@ export type ToolResult = {
     is_error: boolean
     uuid: string
     parentUUID: string | null
+    append?: boolean
     permissions?: ToolResultPermission
 }
 
@@ -87,6 +88,8 @@ export type NormalizedAgentContent =
         type: 'text'
         text: string
         uuid: string
+        streamId?: string
+        append?: boolean
         parentUUID: string | null
     }
     | {
@@ -94,6 +97,7 @@ export type NormalizedAgentContent =
         text: string
         uuid: string
         streamId?: string
+        append?: boolean
         parentUUID: string | null
     }
     | ToolUse

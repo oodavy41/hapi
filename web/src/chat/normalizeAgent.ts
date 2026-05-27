@@ -596,7 +596,30 @@ export function normalizeAgentRecord(
                 createdAt,
                 role: 'agent',
                 isSidechain: false,
-                content: [{ type: 'text', text: data.message, uuid: messageId, parentUUID: null }],
+                content: [{
+                    type: 'text',
+                    text: data.message,
+                    uuid: messageId,
+                    streamId: asString(data.id ?? data.messageId ?? data.message_id) ?? undefined,
+                    parentUUID: null
+                }],
+                meta
+            }
+        }
+
+        if (data.type === 'message-delta') {
+            // Deltas are incremental chunks. The reducer appends chunks by streamId
+            // and lets the later full `message` snapshot replace the stream.
+            const streamId = asString(data.messageId ?? data.message_id ?? data.id)
+            const delta = asString(data.delta ?? data.text ?? data.message)
+            if (!streamId || !delta) return null
+            return {
+                id: messageId,
+                localId,
+                createdAt,
+                role: 'agent',
+                isSidechain: false,
+                content: [{ type: 'text', text: delta, uuid: messageId, streamId, append: true, parentUUID: null }],
                 meta
             }
         }
@@ -610,6 +633,22 @@ export function normalizeAgentRecord(
                 role: 'agent',
                 isSidechain: false,
                 content: [{ type: 'reasoning', text: data.message, uuid: messageId, streamId, parentUUID: null }],
+                meta
+            }
+        }
+
+        if (data.type === 'reasoning-delta') {
+            // Reasoning deltas are incremental chunks, not cumulative snapshots.
+            const streamId = asString(data.id ?? data.reasoningId ?? data.reasoning_id) ?? messageId
+            const delta = asString(data.delta ?? data.text ?? data.message)
+            if (!delta) return null
+            return {
+                id: messageId,
+                localId,
+                createdAt,
+                role: 'agent',
+                isSidechain: false,
+                content: [{ type: 'reasoning', text: delta, uuid: messageId, streamId, append: true, parentUUID: null }],
                 meta
             }
         }
@@ -715,6 +754,30 @@ export function normalizeAgentRecord(
                     tool_use_id: data.callId,
                     content: data.output,
                     is_error: Boolean(data.is_error),
+                    uuid,
+                    parentUUID: null
+                }],
+                meta
+            }
+        }
+
+        if (data.type === 'tool-call-output-delta') {
+            const callId = asString(data.callId ?? data.call_id)
+            const delta = asString(data.delta ?? data.output ?? data.stdout ?? data.text)
+            if (!callId || !delta) return null
+            const uuid = asString(data.id) ?? messageId
+            return {
+                id: messageId,
+                localId,
+                createdAt,
+                role: 'agent',
+                isSidechain: false,
+                content: [{
+                    type: 'tool-result',
+                    tool_use_id: callId,
+                    content: delta,
+                    append: true,
+                    is_error: false,
                     uuid,
                     parentUUID: null
                 }],
