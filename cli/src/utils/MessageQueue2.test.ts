@@ -23,6 +23,36 @@ describe('MessageQueue2', () => {
         expect(queue.size()).toBe(0);
     });
 
+    it('should peek the next message without consuming it', async () => {
+        const queue = new MessageQueue2<string>(mode => mode);
+
+        expect(queue.peek()).toBeNull();
+
+        queue.push('message1', 'local', 'id1');
+        queue.push('message2', 'local', 'id2');
+
+        expect(queue.peek()).toEqual({
+            message: 'message1',
+            mode: 'local',
+            hash: 'local',
+            isolate: false,
+            localId: 'id1'
+        });
+        expect(queue.size()).toBe(2);
+
+        const result = await queue.waitForMessagesAndGetAsString();
+        expect(result?.message).toBe('message1\nmessage2');
+        expect(queue.peek()).toBeNull();
+
+        queue.push('message3', 'local');
+        expect(queue.peek()).toEqual({
+            message: 'message3',
+            mode: 'local',
+            hash: 'local',
+            isolate: false
+        });
+    });
+
     it('should return only messages with same mode and keep others', async () => {
         const queue = new MessageQueue2<string>(mode => mode);
         
@@ -463,6 +493,27 @@ describe('MessageQueue2', () => {
         queue.push('message3', 'remote', 'id3');
         await queue.waitForMessagesAndGetAsString();
         expect(received).toEqual([['id1', 'id2'], ['id3']]);
+    });
+
+    it('should defer onBatchConsumed until acknowledgeBatch is called', async () => {
+        const queue = new MessageQueue2<string>(mode => mode);
+        const received: string[][] = [];
+        queue.onBatchConsumed = (localIds) => { received.push(localIds); };
+
+        queue.push('message1', 'local', 'id1');
+        queue.push('message2', 'local', 'id2');
+
+        const batch = await queue.waitForMessagesAndGetAsString(undefined, {
+            deferConsumptionAck: true
+        });
+
+        expect(batch?.message).toBe('message1\nmessage2');
+        expect(batch?.localIds).toEqual(['id1', 'id2']);
+        expect(queue.size()).toBe(0);
+        expect(received).toEqual([]);
+
+        queue.acknowledgeBatch(batch?.localIds ?? []);
+        expect(received).toEqual([['id1', 'id2']]);
     });
 
     it('should report localIds batch-by-batch when modes differ', async () => {

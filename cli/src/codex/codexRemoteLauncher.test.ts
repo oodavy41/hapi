@@ -55,6 +55,8 @@ const harness = vi.hoisted(() => ({
     emitRunningChildTurnBeforeSuppressedParent: false,
     emitCompletedChildTurnBeforeSuppressedParent: false,
     emitTurnAbortedOnInterrupt: false,
+    notificationHandler: null as ((method: string, params: unknown) => void) | null,
+    onStartTurn: null as ((context: { threadId: string; turnId: string; message: string }) => void) | null,
     bridgeOptions: [] as unknown[]
 }));
 
@@ -72,6 +74,7 @@ vi.mock('./codexAppServerClient', () => {
 
         setNotificationHandler(handler: ((method: string, params: unknown) => void) | null): void {
             this.notificationHandler = handler;
+            harness.notificationHandler = handler;
         }
 
         setStderrHandler(handler: ((text: string) => void) | null): void {
@@ -175,11 +178,13 @@ vi.mock('./codexAppServerClient', () => {
             }
             const threadId = params?.threadId ?? 'thread-unknown';
             harness.startTurnThreadIds.push(threadId);
-            harness.startTurnMessages.push(params?.input?.[0]?.text ?? params?.message ?? params?.userMessage ?? '');
+            const message = params?.input?.[0]?.text ?? params?.message ?? params?.userMessage ?? '';
+            harness.startTurnMessages.push(message);
             const turnId = `turn-${harness.startTurnThreadIds.length}`;
             const started = { turn: { id: turnId } };
             harness.notifications.push({ method: 'turn/started', params: started });
             this.notificationHandler?.('turn/started', started);
+            harness.onStartTurn?.({ threadId, turnId, message });
 
             if (harness.remainingThreadSystemErrors > 0) {
                 harness.remainingThreadSystemErrors -= 1;
@@ -818,16 +823,22 @@ function createMode(): EnhancedMode {
     };
 }
 
-function createSessionStub(messages = ['hello from launcher test'], mode = createMode()) {
+function createSessionStub(
+    messages = ['hello from launcher test'],
+    mode = createMode(),
+    options: { closeQueue?: boolean; localIds?: string[] } = {}
+) {
     const queue = new MessageQueue2<EnhancedMode>((mode) => JSON.stringify(mode));
     messages.forEach((message, index) => {
         if (index === 0 && messages.length > 1) {
-            queue.pushIsolateAndClear(message, mode);
+            queue.pushIsolateAndClear(message, mode, options.localIds?.[index]);
         } else {
-            queue.push(message, mode);
+            queue.push(message, mode, options.localIds?.[index]);
         }
     });
-    queue.close();
+    if (options.closeQueue ?? true) {
+        queue.close();
+    }
 
     const sessionEvents: Array<{ type: string; [key: string]: unknown }> = [];
     const codexMessages: unknown[] = [];
@@ -987,6 +998,8 @@ describe('codexRemoteLauncher', () => {
         harness.emitRunningChildTurnBeforeSuppressedParent = false;
         harness.emitCompletedChildTurnBeforeSuppressedParent = false;
         harness.emitTurnAbortedOnInterrupt = false;
+        harness.notificationHandler = null;
+        harness.onStartTurn = null;
         harness.bridgeOptions = [];
     });
 
@@ -1503,6 +1516,106 @@ describe('codexRemoteLauncher', () => {
         expect(harness.startTurnThreadIds).toEqual(['thread-1', 'thread-1', 'thread-1']);
         expect(harness.startTurnMessages).toEqual(['first message', 'first message', 'second message']);
         expect(session.sessionId).toBe('thread-1');
+        expect(session.thinking).toBe(false);
+    });
+
+    it('keeps a dynamically queued follow-up pending until the active Codex turn completes', async () => {
+        harness.suppressTurnCompletion = true;
+        const mode = createMode();
+        const { session } = createSessionStub(['first message'], mode, { closeQueue: false });
+        const consumedLocalIds: string[][] = [];
+        session.queue.onBatchConsumed = (localIds) => {
+            consumedLocalIds.push(localIds);
+        };
+        let queuedFollowUp = false;
+        harness.onStartTurn = ({ message }) => {
+            if (!queuedFollowUp && message === 'first message') {
+                queuedFollowUp = true;
+                session.queue.push('second message', mode, 'local-second');
+            }
+        };
+
+        const running = codexRemoteLauncher(session as never);
+        let assertionError: unknown;
+        try {
+            await vi.waitFor(() => {
+                expect(harness.startTurnMessages).toEqual(['first message']);
+                expect(session.queue.size()).toBe(1);
+            });
+
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            expect(harness.startTurnMessages).toEqual(['first message']);
+            expect(harness.interruptedTurns).toEqual([]);
+            expect(consumedLocalIds).toEqual([]);
+            expect(session.queue.size()).toBe(1);
+        } catch (error) {
+            assertionError = error;
+        } finally {
+            harness.suppressTurnCompletion = false;
+            harness.notificationHandler?.('turn/completed', {
+                status: 'Completed',
+                turn: { id: 'turn-1' }
+            });
+            session.queue.close();
+            await Promise.race([
+                running,
+                new Promise((resolve) => setTimeout(resolve, 250))
+            ]);
+        }
+
+        if (assertionError) {
+            throw assertionError;
+        }
+
+        expect(await running).toBe('exit');
+        expect(harness.startTurnThreadIds).toEqual(['thread-1', 'thread-1']);
+        expect(harness.startTurnMessages).toEqual(['first message', 'second message']);
+        expect(consumedLocalIds).toEqual([['local-second']]);
+        expect(session.thinking).toBe(false);
+    });
+
+    it('does not acknowledge a dynamically queued localId when Codex rejects startTurn before acceptance', async () => {
+        harness.suppressTurnCompletion = true;
+        const mode = createMode();
+        const { session } = createSessionStub(['first message'], mode, { closeQueue: false });
+        const consumedLocalIds: string[][] = [];
+        session.queue.onBatchConsumed = (localIds) => {
+            consumedLocalIds.push(localIds);
+        };
+        let queuedFollowUp = false;
+        harness.onStartTurn = ({ message }) => {
+            if (!queuedFollowUp && message === 'first message') {
+                queuedFollowUp = true;
+                session.queue.push('second message', mode, 'local-second');
+                harness.startTurnErrors.push(new Error('startTurn rejected before acceptance'));
+            }
+        };
+
+        const running = codexRemoteLauncher(session as never);
+
+        await vi.waitFor(() => {
+            expect(harness.startTurnMessages).toEqual(['first message']);
+            expect(session.queue.size()).toBe(1);
+        });
+
+        harness.suppressTurnCompletion = false;
+        harness.notificationHandler?.('turn/completed', {
+            status: 'Completed',
+            turn: { id: 'turn-1' }
+        });
+
+        await vi.waitFor(() => {
+            expect(harness.startTurnParams).toHaveLength(2);
+        });
+        session.queue.close();
+
+        const exitReason = await running;
+
+        expect(exitReason).toBe('exit');
+        expect(harness.startTurnThreadIds).toEqual(['thread-1']);
+        expect(harness.startTurnMessages).toEqual(['first message']);
+        expect(consumedLocalIds).toEqual([]);
         expect(session.thinking).toBe(false);
     });
 
