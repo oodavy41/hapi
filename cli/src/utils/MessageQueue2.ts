@@ -275,13 +275,34 @@ export class MessageQueue2<T> {
     }
 
     /**
+     * Inspect the next queued message without consuming it.
+     */
+    peek(): { message: string, mode: T, hash: string, isolate: boolean, localId?: string } | null {
+        const firstItem = this.queue[0];
+        if (!firstItem) {
+            return null;
+        }
+
+        return {
+            message: firstItem.message,
+            mode: firstItem.mode,
+            hash: firstItem.modeHash,
+            isolate: firstItem.isolate ?? false,
+            ...(firstItem.localId ? { localId: firstItem.localId } : {})
+        };
+    }
+
+    /**
      * Wait for messages and return all messages with the same mode as a single string
      * Returns { message: string, mode: T } or null if aborted/closed
      */
-    async waitForMessagesAndGetAsString(abortSignal?: AbortSignal): Promise<{ message: string, mode: T, isolate: boolean, hash: string } | null> {
+    async waitForMessagesAndGetAsString(
+        abortSignal?: AbortSignal,
+        options: { deferConsumptionAck?: boolean } = {}
+    ): Promise<{ message: string, mode: T, isolate: boolean, hash: string, localIds: string[] } | null> {
         // If we have messages, return them immediately
         if (this.queue.length > 0) {
-            return this.collectBatch();
+            return this.collectBatch(options);
         }
 
         // If closed or already aborted, return null
@@ -296,13 +317,23 @@ export class MessageQueue2<T> {
             return null;
         }
 
-        return this.collectBatch();
+        return this.collectBatch(options);
+    }
+
+    /**
+     * Acknowledge localIds from a previously collected batch when
+     * waitForMessagesAndGetAsString(..., { deferConsumptionAck: true }) is used.
+     */
+    acknowledgeBatch(localIds: string[]): void {
+        if (localIds.length > 0) {
+            this.onBatchConsumed?.(localIds);
+        }
     }
 
     /**
      * Collect a batch of messages with the same mode, respecting isolation requirements
      */
-    private collectBatch(): { message: string, mode: T, hash: string, isolate: boolean } | null {
+    private collectBatch(options: { deferConsumptionAck?: boolean } = {}): { message: string, mode: T, hash: string, isolate: boolean, localIds: string[] } | null {
         if (this.queue.length === 0) {
             return null;
         }
@@ -335,7 +366,7 @@ export class MessageQueue2<T> {
         // Join all messages with newlines
         const combinedMessage = sameModeMessages.join('\n');
 
-        if (consumedLocalIds.length > 0) {
+        if (!options.deferConsumptionAck && consumedLocalIds.length > 0) {
             this.onBatchConsumed?.(consumedLocalIds);
         }
 
@@ -343,7 +374,8 @@ export class MessageQueue2<T> {
             message: combinedMessage,
             mode,
             hash: targetModeHash,
-            isolate
+            isolate,
+            localIds: consumedLocalIds
         };
     }
 

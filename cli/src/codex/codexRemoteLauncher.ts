@@ -56,7 +56,7 @@ async function registerGeneratedImageFromPath(args: { id: string; path: string; 
 }
 
 type HappyServer = Awaited<ReturnType<typeof buildHapiMcpBridge>>['server'];
-type QueuedMessage = { message: string; mode: EnhancedMode; isolate: boolean; hash: string };
+type QueuedMessage = { message: string; mode: EnhancedMode; isolate: boolean; hash: string; localIds?: string[] };
 type ChildAgentRuntime = {
     reasoningProcessor: ReasoningProcessor;
     diffProcessor: DiffProcessor;
@@ -2933,9 +2933,35 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
             return true;
         };
 
+        const canProcessQueuedMessageDuringActiveTurn = (): boolean => {
+            const queued = session.queue.peek();
+            if (!queued) {
+                return false;
+            }
+            // Admin commands are routed through pushIsolateAndClear in runCodex.ts
+            // so they can preempt queued normal follow-ups while a turn is active.
+            if (queued.isolate) {
+                return true;
+            }
+            // Parser fallback keeps direct admin-shaped queue pushes interruptible,
+            // but runCodex should still prefer pushIsolateAndClear for admin commands.
+            const queuedMessage = queued.message;
+            if (!queuedMessage) {
+                return false;
+            }
+            if (parseGoalCommand(queuedMessage) !== null) {
+                return true;
+            }
+            return Boolean(parseCodexSpecialCommand(queuedMessage).type);
+        };
+
         while (!this.shouldExit) {
             logActiveHandles('loop-top');
-            if (!pending && (turnInFlight || recoveryInFlight) && session.queue.size() === 0) {
+            if (
+                !pending
+                && (turnInFlight || recoveryInFlight)
+                && !canProcessQueuedMessageDuringActiveTurn()
+            ) {
                 await waitForTurnOrRecovery(this.abortController.signal);
                 if (this.abortController.signal.aborted && !this.shouldExit) {
                     logger.debug('[codex]: Internal wait aborted while turn/recovery was active; continuing');
@@ -2952,7 +2978,9 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                 sameThreadCompactAttempt = 0;
                 activeMessage = null;
                 const waitSignal = this.abortController.signal;
-                const batch = await session.queue.waitForMessagesAndGetAsString(waitSignal);
+                const batch = await session.queue.waitForMessagesAndGetAsString(waitSignal, {
+                    deferConsumptionAck: true
+                });
                 if (!batch) {
                     if (waitSignal.aborted && !this.shouldExit) {
                         logger.debug('[codex]: Wait aborted while idle; ignoring and continuing');
@@ -2981,10 +3009,12 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
 
             try {
                 if (await handleGoalCommand(message)) {
+                    session.queue.acknowledgeBatch(message.localIds ?? []);
                     continue;
                 }
 
                 if (await handleSpecialCommand(message)) {
+                    session.queue.acknowledgeBatch(message.localIds ?? []);
                     continue;
                 }
 
@@ -3109,6 +3139,10 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                         allowAnonymousTerminalEvent = true;
                     }
                 }
+                session.queue.acknowledgeBatch(message.localIds ?? []);
+                // Retry/recovery can re-pend the same message object after a
+                // successful dispatch; do not acknowledge the same localIds twice.
+                message.localIds = [];
             } catch (error) {
                 logger.warn('Error in codex session:', error);
                 const isAbortError = error instanceof Error && error.name === 'AbortError';
