@@ -307,6 +307,38 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
         }
     })
 
+    socket.on('messages-dropped', (data: { sid: string; localIds: string[] }) => {
+        if (!data || typeof data.sid !== 'string' || !Array.isArray(data.localIds)) {
+            return
+        }
+        const localIds = data.localIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
+        if (localIds.length === 0) {
+            return
+        }
+        const sessionAccess = resolveSessionAccess(data.sid)
+        if (!sessionAccess.ok) {
+            emitAccessError('session', data.sid, sessionAccess.reason)
+            return
+        }
+        try {
+            for (const localId of localIds) {
+                const lookup = store.messages.lookupQueuedMessage(data.sid, localId)
+                if (lookup.status !== 'queued') {
+                    continue
+                }
+                store.messages.deleteQueuedMessageById(data.sid, lookup.resolvedId)
+                onWebappEvent?.({
+                    type: 'message-cancelled',
+                    sessionId: data.sid,
+                    messageId: lookup.resolvedId,
+                    localId: lookup.localId ?? localId
+                })
+            }
+        } catch (err) {
+            console.error('delete dropped queued messages failed', err)
+        }
+    })
+
     socket.on('session-end', (data: SessionEndPayload) => {
         if (!data || typeof data.sid !== 'string' || typeof data.time !== 'number') {
             return

@@ -71,6 +71,7 @@ export class AgentSessionBase<Mode> {
         this.collaborationMode = opts.collaborationMode;
 
         this.queue.onBatchConsumed = (localIds) => this.client.emitMessagesConsumed(localIds);
+        this.queue.onMessagesDropped = (localIds) => this.client.emitMessagesDropped(localIds);
 
         this.client.keepAlive(this.thinking, this.mode, this.getKeepAliveRuntime());
         this.keepAliveInterval = setInterval(() => {

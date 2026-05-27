@@ -18,6 +18,7 @@ export class MessageQueue2<T> {
     private closed = false;
     private onMessageHandler: ((message: string, mode: T) => void) | null = null;
     onBatchConsumed: ((localIds: string[]) => void) | null = null;
+    onMessagesDropped: ((localIds: string[]) => void) | null = null;
     modeHasher: (mode: T) => string;
 
     constructor(
@@ -34,6 +35,17 @@ export class MessageQueue2<T> {
      */
     setOnMessage(handler: ((message: string, mode: T) => void) | null): void {
         this.onMessageHandler = handler;
+    }
+
+    private clearPendingQueueAndReportDrops(): void {
+        const droppedLocalIds = this.queue
+            .map((item) => item.localId)
+            .filter((localId): localId is string => typeof localId === 'string' && localId.length > 0);
+
+        this.queue = [];
+        if (droppedLocalIds.length > 0) {
+            this.onMessagesDropped?.(droppedLocalIds);
+        }
     }
 
     /**
@@ -158,7 +170,7 @@ export class MessageQueue2<T> {
         logger.debug(`[MessageQueue2] pushIsolateAndClear() called with mode hash: ${modeHash} - clearing ${this.queue.length} pending messages`);
 
         // Clear any pending messages to ensure this message is processed in complete isolation
-        this.queue = [];
+        this.clearPendingQueueAndReportDrops();
 
         this.queue.push({
             message,
@@ -238,7 +250,7 @@ export class MessageQueue2<T> {
      */
     reset(): void {
         logger.debug(`[MessageQueue2] reset() called. Clearing ${this.queue.length} messages`);
-        this.queue = [];
+        this.clearPendingQueueAndReportDrops();
         this.closed = false;
 
         // Clear waiter without calling it since we're not closing

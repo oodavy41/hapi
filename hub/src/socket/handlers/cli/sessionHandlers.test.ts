@@ -38,6 +38,101 @@ function redundantGoalStatusContent(message: string): unknown {
 }
 
 describe('cli session handlers', () => {
+    it('deletes and broadcasts queued messages dropped by CLI isolate commands', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('dropped-queue-session', {}, null, 'default')
+        const droppedMessage = store.messages.addMessage(
+            session.id,
+            { role: 'user', content: { type: 'text', text: 'normal follow-up' } },
+            'local-dropped'
+        )
+        const socket = new FakeSocket()
+        const webEvents: SyncEvent[] = []
+
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {
+                throw new Error('unexpected access error')
+            },
+            onWebappEvent: (event) => {
+                webEvents.push(event)
+            }
+        })
+
+        socket.trigger('messages-dropped', {
+            sid: session.id,
+            localIds: ['local-dropped']
+        })
+
+        expect(store.messages.lookupQueuedMessage(session.id, 'local-dropped').status).toBe('absent')
+        expect(webEvents).toContainEqual({
+            type: 'message-cancelled',
+            sessionId: session.id,
+            messageId: droppedMessage.id,
+            localId: 'local-dropped'
+        })
+    })
+
+    it('does not cancel a dropped localId that was already marked invoked', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('invoked-dropped-queue-session', {}, null, 'default')
+        const invokedMessage = store.messages.addMessage(
+            session.id,
+            { role: 'user', content: { type: 'text', text: 'already consumed' } },
+            'local-invoked'
+        )
+        store.messages.markMessagesInvoked(session.id, ['local-invoked'], Date.now())
+        const socket = new FakeSocket()
+        const webEvents: SyncEvent[] = []
+
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {
+                throw new Error('unexpected access error')
+            },
+            onWebappEvent: (event) => {
+                webEvents.push(event)
+            }
+        })
+
+        socket.trigger('messages-dropped', {
+            sid: session.id,
+            localIds: ['local-invoked']
+        })
+
+        const lookup = store.messages.lookupQueuedMessage(session.id, invokedMessage.id)
+        expect(lookup.status).toBe('invoked')
+        expect(webEvents).toEqual([])
+    })
+
+    it('ignores dropped localIds that do not match a queued message', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('missing-dropped-queue-session', {}, null, 'default')
+        const socket = new FakeSocket()
+        const webEvents: SyncEvent[] = []
+
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {
+                throw new Error('unexpected access error')
+            },
+            onWebappEvent: (event) => {
+                webEvents.push(event)
+            }
+        })
+
+        socket.trigger('messages-dropped', {
+            sid: session.id,
+            localIds: ['missing-local-id']
+        })
+
+        expect(store.messages.lookupQueuedMessage(session.id, 'missing-local-id').status).toBe('absent')
+        expect(webEvents).toEqual([])
+    })
+
     it('drops redundant goal status events before persistence and broadcast', () => {
         const store = new Store(':memory:')
         const session = store.sessions.getOrCreateSession('goal-status-session', {}, null, 'default')

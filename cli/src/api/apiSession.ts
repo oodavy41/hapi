@@ -603,6 +603,11 @@ export class ApiSessionClient extends EventEmitter {
         this.socket.emit('messages-consumed', payload)
     }
 
+    emitMessagesDropped(localIds: string[]): void {
+        if (localIds.length === 0) return
+        this.socket.emit('messages-dropped', { sid: this.sessionId, localIds })
+    }
+
     sendSessionDeath(reason?: SessionEndReason): void {
         void cleanupUploadDir(this.sessionId)
         this.socket.emit('session-end', { sid: this.sessionId, time: Date.now(), reason })
