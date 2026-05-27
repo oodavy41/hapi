@@ -414,6 +414,37 @@ describe('MessageQueue2', () => {
         expect(batch2?.mode.type).toBe('A');
     });
 
+    it('should report dropped localIds when pushIsolateAndClear clears pending messages', () => {
+        const queue = new MessageQueue2<string>(mode => mode);
+        const dropped: string[][] = [];
+        queue.onMessagesDropped = (localIds) => { dropped.push(localIds); };
+
+        queue.push('message1', 'local', 'id1');
+        queue.push('message2', 'local');
+        queue.push('message3', 'local', 'id3');
+
+        queue.pushIsolateAndClear('/goal keep going', 'local', 'goal-id');
+
+        expect(dropped).toEqual([['id1', 'id3']]);
+        expect(queue.size()).toBe(1);
+    });
+
+    it('should report dropped localIds when reset clears pending messages', () => {
+        const queue = new MessageQueue2<string>(mode => mode);
+        const dropped: string[][] = [];
+        queue.onMessagesDropped = (localIds) => { dropped.push(localIds); };
+
+        queue.push('message1', 'local', 'id1');
+        queue.push('message2', 'local');
+        queue.push('message3', 'local', 'id3');
+
+        queue.reset();
+
+        expect(dropped).toEqual([['id1', 'id3']]);
+        expect(queue.size()).toBe(0);
+        expect(queue.isClosed()).toBe(false);
+    });
+
     it('should stop batching when hitting isolated message', async () => {
         const queue = new MessageQueue2<{ type: string }>((mode) => mode.type);
         
