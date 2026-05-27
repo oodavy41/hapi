@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test'
 import { Store, type StoredSession } from '../../../store'
 import type { SyncEvent } from '../../../sync/syncEngine'
+import { SSEManager } from '../../../sse/sseManager'
+import { VisibilityTracker } from '../../../visibility/visibilityTracker'
 import type { CliSocketWithData } from '../../socketTypes'
 import { registerSessionHandlers } from './sessionHandlers'
 
@@ -158,5 +160,82 @@ describe('cli session handlers', () => {
         expect(store.messages.getMessages(session.id)).toHaveLength(0)
         expect(socket.roomEvents).toHaveLength(0)
         expect(webEvents).toHaveLength(0)
+    })
+
+    it('persists and broadcasts Codex tool output delta messages to SSE subscribers', () => {
+        const store = new Store(':memory:')
+        const session = store.sessions.getOrCreateSession('tool-output-delta-session', {}, null, 'default')
+        const socket = new FakeSocket()
+        const sse = new SSEManager(0, new VisibilityTracker())
+        const sseEvents: SyncEvent[] = []
+
+        sse.subscribe({
+            id: 'web-all',
+            namespace: 'default',
+            all: true,
+            visibility: 'visible',
+            send: (event) => {
+                sseEvents.push(event)
+            },
+            sendHeartbeat: () => {}
+        })
+
+        registerSessionHandlers(socket as unknown as CliSocketWithData, {
+            store,
+            resolveSessionAccess: () => ({ ok: true, value: session as StoredSession }),
+            emitAccessError: () => {
+                throw new Error('unexpected access error')
+            },
+            onWebappEvent: (event) => {
+                sse.broadcast({ ...event, namespace: 'default' })
+            }
+        })
+
+        const content = {
+            role: 'agent',
+            content: {
+                type: 'codex',
+                data: {
+                    type: 'tool-call-output-delta',
+                    callId: 'cmd-1',
+                    delta: 'TOOL-DELTA-LINE-001\n'
+                }
+            }
+        }
+
+        socket.trigger('message', {
+            sid: session.id,
+            message: content
+        })
+
+        const persisted = store.messages.getMessages(session.id)
+        expect(persisted).toHaveLength(1)
+        expect(persisted[0].content).toEqual(content)
+
+        expect(sseEvents).toContainEqual(expect.objectContaining({
+            type: 'message-received',
+            namespace: 'default',
+            sessionId: session.id,
+            message: expect.objectContaining({
+                id: persisted[0].id,
+                seq: persisted[0].seq,
+                content
+            })
+        }))
+
+        expect(socket.roomEvents).toContainEqual(expect.objectContaining({
+            room: `session:${session.id}`,
+            event: 'update',
+            data: expect.objectContaining({
+                body: expect.objectContaining({
+                    t: 'new-message',
+                    sid: session.id,
+                    message: expect.objectContaining({
+                        id: persisted[0].id,
+                        content
+                    })
+                })
+            })
+        }))
     })
 })
