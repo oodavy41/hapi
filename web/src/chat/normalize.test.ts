@@ -178,6 +178,78 @@ describe('normalizeDecryptedMessage', () => {
         })
     })
 
+    it('normalizes Codex message deltas with a stable stream id', () => {
+        const normalized = normalizeDecryptedMessage(makeMessage({
+            role: 'agent',
+            content: {
+                type: 'codex',
+                data: {
+                    type: 'message-delta',
+                    messageId: 'msg-stream-1',
+                    delta: 'Hello'
+                }
+            }
+        }))
+
+        expect(normalized).toMatchObject({
+            role: 'agent',
+            content: [{
+                type: 'text',
+                text: 'Hello',
+                streamId: 'msg-stream-1',
+                append: true
+            }]
+        })
+    })
+
+    it('normalizes Codex reasoning deltas with a stable stream id', () => {
+        const normalized = normalizeDecryptedMessage(makeMessage({
+            role: 'agent',
+            content: {
+                type: 'codex',
+                data: {
+                    type: 'reasoning-delta',
+                    id: 'reasoning-stream-1',
+                    delta: 'thinking'
+                }
+            }
+        }))
+
+        expect(normalized).toMatchObject({
+            role: 'agent',
+            content: [{
+                type: 'reasoning',
+                text: 'thinking',
+                streamId: 'reasoning-stream-1',
+                append: true
+            }]
+        })
+    })
+
+    it('normalizes Codex tool-call output deltas as appendable tool results', () => {
+        const normalized = normalizeDecryptedMessage(makeMessage({
+            role: 'agent',
+            content: {
+                type: 'codex',
+                data: {
+                    type: 'tool-call-output-delta',
+                    callId: 'call-1',
+                    delta: 'partial output'
+                }
+            }
+        }))
+
+        expect(normalized).toMatchObject({
+            role: 'agent',
+            content: [{
+                type: 'tool-result',
+                tool_use_id: 'call-1',
+                content: 'partial output',
+                append: true
+            }]
+        })
+    })
+
     it('treats non-sidechain string user output as sidechain', () => {
         const message = makeMessage({
             role: 'agent',

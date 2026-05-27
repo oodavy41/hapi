@@ -78,13 +78,15 @@ describe('AppServerEventConverter', () => {
     it('accumulates agent message deltas', () => {
         const converter = new AppServerEventConverter();
 
-        converter.handleNotification('item/agentMessage/delta', { itemId: 'msg-1', delta: 'Hello' });
-        converter.handleNotification('item/agentMessage/delta', { itemId: 'msg-1', delta: ' world' });
+        expect(converter.handleNotification('item/agentMessage/delta', { itemId: 'msg-1', delta: 'Hello' }))
+            .toEqual([{ type: 'agent_message_delta', item_id: 'msg-1', delta: 'Hello' }]);
+        expect(converter.handleNotification('item/agentMessage/delta', { itemId: 'msg-1', delta: ' world' }))
+            .toEqual([{ type: 'agent_message_delta', item_id: 'msg-1', delta: ' world' }]);
         const completed = converter.handleNotification('item/completed', {
             item: { id: 'msg-1', type: 'agentMessage' }
         });
 
-        expect(completed).toEqual([{ type: 'agent_message', message: 'Hello world' }]);
+        expect(completed).toEqual([{ type: 'agent_message', item_id: 'msg-1', message: 'Hello world' }]);
     });
 
     it('preserves thread and turn scope on item events', () => {
@@ -104,6 +106,7 @@ describe('AppServerEventConverter', () => {
 
         expect(completed).toEqual([{
             type: 'agent_message',
+            item_id: 'msg-1',
             thread_id: 'child-thread',
             turn_id: 'child-turn',
             message: 'child output'
@@ -121,7 +124,7 @@ describe('AppServerEventConverter', () => {
             item: { id: 'msg-1', type: 'agentMessage' }
         });
 
-        expect(first).toEqual([{ type: 'agent_message', message: 'Hello' }]);
+        expect(first).toEqual([{ type: 'agent_message', item_id: 'msg-1', message: 'Hello' }]);
         expect(second).toEqual([]);
     });
 
@@ -137,7 +140,8 @@ describe('AppServerEventConverter', () => {
             command: 'ls'
         }]);
 
-        converter.handleNotification('item/commandExecution/outputDelta', { itemId: 'cmd-1', delta: 'ok' });
+        expect(converter.handleNotification('item/commandExecution/outputDelta', { itemId: 'cmd-1', delta: 'ok' }))
+            .toEqual([{ type: 'exec_command_output_delta', call_id: 'cmd-1', delta: 'ok' }]);
         const completed = converter.handleNotification('item/completed', {
             item: { id: 'cmd-1', type: 'commandExecution', exitCode: 0 }
         });
@@ -565,12 +569,12 @@ describe('AppServerEventConverter', () => {
     it('unwraps codex/event agent deltas and item completion', () => {
         const converter = new AppServerEventConverter();
 
-        converter.handleNotification('codex/event/agent_message_delta', {
+        expect(converter.handleNotification('codex/event/agent_message_delta', {
             msg: { type: 'agent_message_delta', item_id: 'msg-1', delta: 'Hello' }
-        });
-        converter.handleNotification('codex/event/agent_message_content_delta', {
+        })).toEqual([{ type: 'agent_message_delta', item_id: 'msg-1', delta: 'Hello' }]);
+        expect(converter.handleNotification('codex/event/agent_message_content_delta', {
             msg: { type: 'agent_message_content_delta', item_id: 'msg-1', delta: ' world' }
-        });
+        })).toEqual([{ type: 'agent_message_delta', item_id: 'msg-1', delta: ' world' }]);
 
         const completed = converter.handleNotification('codex/event/item_completed', {
             msg: {
@@ -580,7 +584,7 @@ describe('AppServerEventConverter', () => {
             }
         });
 
-        expect(completed).toEqual([{ type: 'agent_message', message: 'Hello world' }]);
+        expect(completed).toEqual([{ type: 'agent_message', item_id: 'msg-1', message: 'Hello world' }]);
     });
 
     it('preserves nested scope on wrapped item lifecycle events', () => {
@@ -617,6 +621,7 @@ describe('AppServerEventConverter', () => {
         });
         expect(completed).toEqual([{
             type: 'agent_message',
+            item_id: 'msg-1',
             thread_id: 'child-thread',
             turn_id: 'child-turn',
             message: 'child output'

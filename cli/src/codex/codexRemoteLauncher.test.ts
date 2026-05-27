@@ -42,6 +42,7 @@ const harness = vi.hoisted(() => ({
     emitSecondChildMessage: false,
     emitLateChildCommandAfterParentTool: false,
     emitParentUsageEvents: false,
+    emitParentMessageDelta: false,
     emitParentGoalDuplicateEvents: false,
     emitChildNestedAgentTool: false,
     emitParentTitleChange: false,
@@ -345,6 +346,23 @@ vi.mock('./codexAppServerClient', () => {
                     const parentCompact = { thread: { id: threadId } };
                     harness.notifications.push({ method: 'thread/compacted', params: parentCompact });
                     this.notificationHandler?.('thread/compacted', parentCompact);
+                }
+
+                if (harness.emitParentMessageDelta) {
+                    this.notificationHandler?.('item/agentMessage/delta', {
+                        itemId: 'parent-msg-1',
+                        delta: 'Hello '
+                    });
+                    this.notificationHandler?.('item/agentMessage/delta', {
+                        itemId: 'parent-msg-1',
+                        delta: 'world'
+                    });
+                    this.notificationHandler?.('item/completed', {
+                        item: {
+                            id: 'parent-msg-1',
+                            type: 'agentMessage'
+                        }
+                    });
                 }
 
                 if (harness.emitParentSpawnFailureWithoutAgentId || harness.emitParentSpawnStartWithoutEnd) {
@@ -1711,6 +1729,48 @@ describe('codexRemoteLauncher', () => {
         }));
     });
 
+    it('forwards Codex agent message deltas before final message completion', async () => {
+        harness.emitParentMessageDelta = true;
+        const { session, codexMessages } = createSessionStub();
+
+        await codexRemoteLauncher(session as never);
+
+        expect(codexMessages).toContainEqual(expect.objectContaining({
+            type: 'message-delta',
+            messageId: 'parent-msg-1',
+            delta: 'Hello '
+        }));
+        expect(codexMessages).toContainEqual(expect.objectContaining({
+            type: 'message-delta',
+            messageId: 'parent-msg-1',
+            delta: 'world'
+        }));
+        expect(codexMessages).toContainEqual(expect.objectContaining({
+            type: 'message',
+            message: 'Hello world',
+            id: 'parent-msg-1'
+        }));
+    });
+
+    it('forwards Codex command output deltas before final command completion', async () => {
+        const { session, codexMessages } = createSessionStub();
+
+        await codexRemoteLauncher(session as never);
+
+        expect(codexMessages).toContainEqual(expect.objectContaining({
+            type: 'tool-call-output-delta',
+            callId: 'cmd-1',
+            delta: 'ok\n'
+        }));
+        expect(codexMessages).toContainEqual(expect.objectContaining({
+            type: 'tool-call-result',
+            callId: 'cmd-1',
+            output: expect.objectContaining({
+                stdout: 'ok\n'
+            })
+        }));
+    });
+
     it('routes child thread messages into agent-run trace while keeping them out of the parent timeline', async () => {
         harness.emitChildThreadEvents = true;
         const { session, codexMessages, summaryMessages } = createSessionStub();
@@ -1748,6 +1808,15 @@ describe('codexRemoteLauncher', () => {
             message: expect.objectContaining({
                 type: 'tool-call',
                 callId: 'child-cmd-1'
+            })
+        }));
+        expect(codexMessages).toContainEqual(expect.objectContaining({
+            type: 'agent-run-trace',
+            agentId: 'child-thread',
+            message: expect.objectContaining({
+                type: 'tool-call-output-delta',
+                callId: 'child-cmd-1',
+                delta: 'child stdout\n'
             })
         }));
         expect(codexMessages).toContainEqual(expect.objectContaining({

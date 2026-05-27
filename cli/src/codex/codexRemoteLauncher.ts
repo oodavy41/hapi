@@ -1471,7 +1471,7 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                     emitAgentRunTraceMessage(agentId, {
                         type: 'message',
                         message,
-                        id: randomUUID()
+                        id: asString(msg.item_id ?? msg.itemId) ?? randomUUID()
                     });
                 }
                 if (runtime.terminal) {
@@ -1521,6 +1521,21 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                 }
                 return;
             }
+            if (msgType === 'agent_message_delta') {
+                const delta = asString(msg.delta);
+                const messageId = asString(msg.item_id ?? msg.itemId);
+                if (messageId && delta) {
+                    runtime.finalMessage = `${runtime.finalMessage ?? ''}${delta}`;
+                    emitAgentRunTraceMessage(agentId, {
+                        type: 'message-delta',
+                        messageId,
+                        delta,
+                        id: randomUUID()
+                    });
+                }
+                updateActivity(formatActivity('Writing', runtime.finalMessage), 'writing');
+                return;
+            }
             if (msgType === 'exec_command_end') {
                 const callId = asString(msg.call_id ?? msg.callId);
                 if (callId) {
@@ -1545,6 +1560,19 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                         formatActivity(isError ? 'Command failed' : 'Command finished', label),
                         isError ? 'command-failed' : 'command-completed'
                     );
+                }
+                return;
+            }
+            if (msgType === 'exec_command_output_delta') {
+                const callId = asString(msg.call_id ?? msg.callId);
+                const delta = asString(msg.delta ?? msg.output ?? msg.stdout ?? msg.text);
+                if (callId && delta) {
+                    emitAgentRunTraceMessage(agentId, {
+                        type: 'tool-call-output-delta',
+                        callId,
+                        delta,
+                        id: randomUUID()
+                    });
                 }
                 return;
             }
@@ -2214,6 +2242,18 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                     session.sendAgentMessage({
                         type: 'message',
                         message,
+                        id: asString(msg.item_id ?? msg.itemId) ?? randomUUID()
+                    });
+                }
+            }
+            if (msgType === 'agent_message_delta') {
+                const messageId = asString(msg.item_id ?? msg.itemId);
+                const delta = asString(msg.delta);
+                if (messageId && delta) {
+                    session.sendAgentMessage({
+                        type: 'message-delta',
+                        messageId,
+                        delta,
                         id: randomUUID()
                     });
                 }
@@ -2272,6 +2312,18 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                         type: 'tool-call-result',
                         callId: callId,
                         output,
+                        id: randomUUID()
+                    });
+                }
+            }
+            if (msgType === 'exec_command_output_delta') {
+                const callId = asString(msg.call_id ?? msg.callId);
+                const delta = asString(msg.delta ?? msg.output ?? msg.stdout ?? msg.text);
+                if (callId && delta) {
+                    session.sendAgentMessage({
+                        type: 'tool-call-output-delta',
+                        callId,
+                        delta,
                         id: randomUUID()
                     });
                 }
