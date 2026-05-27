@@ -542,14 +542,24 @@ describe('AppServerEventConverter', () => {
         }]);
     });
 
-    it('ignores wrapped terminal lifecycle events without turn_id', () => {
+    it('emits same-thread wrapped terminal lifecycle events without turn_id', () => {
+        const converter = new AppServerEventConverter();
+
+        const completed = converter.handleNotification('codex/event/task_complete', {
+            msg: { type: 'task_complete', thread_id: 'thread-1' }
+        });
+
+        expect(completed).toEqual([{ type: 'task_complete', thread_id: 'thread-1' }]);
+    });
+
+    it('emits unscoped wrapped terminal lifecycle events without turn_id for launcher policy', () => {
         const converter = new AppServerEventConverter();
 
         const completed = converter.handleNotification('codex/event/task_complete', {
             msg: { type: 'task_complete' }
         });
 
-        expect(completed).toEqual([]);
+        expect(completed).toEqual([{ type: 'task_complete' }]);
     });
 
     it('unwraps codex/event agent deltas and item completion', () => {

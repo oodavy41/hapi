@@ -55,6 +55,7 @@ const harness = vi.hoisted(() => ({
     emitRunningChildTurnBeforeSuppressedParent: false,
     emitCompletedChildTurnBeforeSuppressedParent: false,
     emitTurnAbortedOnInterrupt: false,
+    notificationHandler: null as ((method: string, params: unknown) => void) | null,
     bridgeOptions: [] as unknown[]
 }));
 
@@ -72,6 +73,7 @@ vi.mock('./codexAppServerClient', () => {
 
         setNotificationHandler(handler: ((method: string, params: unknown) => void) | null): void {
             this.notificationHandler = handler;
+            harness.notificationHandler = handler;
         }
 
         setStderrHandler(handler: ((text: string) => void) | null): void {
@@ -987,6 +989,7 @@ describe('codexRemoteLauncher', () => {
         harness.emitRunningChildTurnBeforeSuppressedParent = false;
         harness.emitCompletedChildTurnBeforeSuppressedParent = false;
         harness.emitTurnAbortedOnInterrupt = false;
+        harness.notificationHandler = null;
         harness.bridgeOptions = [];
     });
 
@@ -1022,6 +1025,74 @@ describe('codexRemoteLauncher', () => {
         ]);
         expect(sessionEvents.filter((event) => event.type === 'ready').length).toBeGreaterThanOrEqual(1);
         expect(thinkingChanges).toContain(true);
+        expect(session.thinking).toBe(false);
+    });
+
+    it('closes a same-thread wrapped terminal event without turn_id', async () => {
+        harness.suppressTurnCompletion = true;
+        const {
+            session,
+            sessionEvents,
+            thinkingChanges
+        } = createSessionStub();
+
+        const running = codexRemoteLauncher(session as never);
+
+        await vi.waitFor(() => {
+            expect(harness.startTurnThreadIds).toEqual(['thread-1']);
+            expect(session.sessionId).toBe('thread-1');
+            expect(session.thinking).toBe(true);
+            expect(harness.notificationHandler).toBeTruthy();
+        });
+
+        harness.notificationHandler?.('codex/event/task_complete', {
+            msg: {
+                type: 'task_complete',
+                thread_id: 'thread-1'
+            }
+        });
+
+        const exitReason = await running;
+
+        expect(exitReason).toBe('exit');
+        expect(thinkingChanges).toContain(true);
+        expect(session.thinking).toBe(false);
+        expect(sessionEvents.filter((event) => event.type === 'ready').length).toBeGreaterThanOrEqual(1);
+    });
+
+    it('does not close the parent turn for another thread terminal event without turn_id', async () => {
+        harness.suppressTurnCompletion = true;
+        const { session } = createSessionStub();
+
+        const running = codexRemoteLauncher(session as never);
+
+        await vi.waitFor(() => {
+            expect(harness.startTurnThreadIds).toEqual(['thread-1']);
+            expect(session.thinking).toBe(true);
+            expect(harness.notificationHandler).toBeTruthy();
+        });
+
+        harness.notificationHandler?.('codex/event/task_complete', {
+            msg: {
+                type: 'task_complete',
+                thread_id: 'thread-other'
+            }
+        });
+
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(session.thinking).toBe(true);
+
+        harness.notificationHandler?.('codex/event/task_complete', {
+            msg: {
+                type: 'task_complete',
+                thread_id: 'thread-1'
+            }
+        });
+
+        const exitReason = await running;
+
+        expect(exitReason).toBe('exit');
         expect(session.thinking).toBe(false);
     });
 
